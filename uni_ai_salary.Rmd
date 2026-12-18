@@ -1,0 +1,425 @@
+---
+title: "AI Exposure and Starting Salaries Across University Majors in the United States - Final Project"
+author: "Ferencz Boróka"
+date: "2026-12-08"
+output: html_document
+---
+
+```{r setup, include=TRUE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Summary
+
+
+This analysis explores the relationship between AI exposure and salary outcomes across 285 college majors in the United States. It examines how salaries differ between broader educational fields and whether AI exposure, the number of graduates, and the number of possible occupations help explain these differences. Using regression models, the analysis investigates both starting salary levels and salary growth during the first four years after graduation. It also compares AI exposure and salary patterns across educational fields to identify which fields combine relatively high salaries with lower AI exposure.
+
+#### Reading data
+
+```{r}
+
+ai_salary_majors <- readr::read_csv('https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2026/2026-10-20/ai_salary_majors.csv')
+major_occupations <- readr::read_csv('https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2026/2026-10-20/major_occupations.csv')
+
+```
+
+### Libraries
+```{r}
+library(tidyverse)
+library(ggrepel)
+library(performance)
+library(see)
+library(skimr)
+```
+
+## EDA
+
+```{r}
+
+# Looking at the dataset
+glimpse(ai_salary_majors)
+glimpse(major_occupations)
+skim(ai_salary_majors)
+skim(major_occupations)
+
+# Variable names
+names(ai_salary_majors)
+names(major_occupations)
+
+#  missing values
+colSums(is.na(ai_salary_majors))
+colSums(is.na(major_occupations))
+
+
+
+
+```
+
+
+```{r}
+# Removing NAs
+ai_salary_majors <- ai_salary_majors %>%
+  filter(!is.na(median_salary_4yr))
+```
+
+```{r}
+
+# Plot: to see the distrbution accross different fields, what are the most and least frequent ones
+field_distribution <- ai_salary_majors %>%
+  count(broad_field_short, sort = TRUE) %>% # descending sorting
+  mutate(
+    broad_field_short = fct_reorder(broad_field_short, n)
+  ) %>%
+  ggplot(aes(x = broad_field_short, y = n)) +
+  geom_col(fill = "lightgreen", colour = "grey30", alpha = 0.8) +
+  coord_flip() + # Due to the longer names and the existence of a lot of fields, it is easier to read the labels like this
+  labs(
+    title = "Distribution: broader fields",
+    x = "Broader field",
+    y = "Number of majors"
+  ) +
+  theme_minimal() +
+  theme(
+    panel.grid.major.y = element_blank(),
+    axis.text.y = element_text(size = 7)
+  )
+
+field_distribution
+```
+```{r}
+ggplot(ai_salary_majors, aes(x = n_occupations)) +
+  geom_histogram(
+    binwidth = 1,
+    fill = "lightgreen",
+    colour = "grey30"
+  ) +
+  labs(
+    title = "Distribution of occupations per major",
+    x = "Number of occupations",
+    y = "Number of majors with a given number of occupations"
+  ) +
+  theme_minimal()
+```
+
+
+
+```{r}
+ggplot(ai_salary_majors, aes(x = ai_exposure)) +
+  geom_histogram(
+    bins = 30,
+    fill = "lightgreen",
+    colour = "grey30"
+  ) +
+  labs(
+    title = "Distribution of AI occupational exposure",
+    x = "AI exposure (AIOE)",
+    y = "Number of majors"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(ai_salary_majors, aes(x = median_starting_salary)) +
+  geom_histogram(
+    bins = 30,
+    fill = "lightgreen",
+    colour = "grey30"
+  ) +
+  labs(
+    title = "Distribution of starting salary",
+    x = "Median starting salary"
+  ) +
+  theme_minimal()
+```
+```{r}
+ggplot(ai_salary_majors, aes(x = median_salary_4yr)) +
+  geom_histogram(
+    bins = 30,
+    fill = "lightgreen",
+    colour = "grey30"
+  ) +
+  labs(
+    title = "Distribution of starting salary after four years",
+    x = "Median starting salary after four years"
+  ) +
+  theme_minimal()
+```
+
+#### General pattern of AI exposure and salary
+Here I'd like to create a plot where we can see which majors or fields are generally safer to AI exposure in the context of salary. The plot looks a bit messy here, but offers a lot of information. It rather acts like a 'map' so we can search for a certain field we are interested in.
+
+
+```{r}
+
+# Grouping by broader educational field then averaging ai exposure and starting salary in that given educational field
+broad_field_summary <- ai_salary_majors %>%
+  group_by(broad_field_short) %>%
+  summarise(
+    mean_ai_exposure = mean(ai_exposure), 
+    mean_starting_salary = mean(median_starting_salary),
+    n_majors = n(),
+    .groups = "drop"
+  )
+
+
+#Creating patterns to see which majors are highly exposed to AI and offer low salaries, and which are safe when it comes to AI and offer high salaries
+
+broad_field_summary <- broad_field_summary %>%
+  mutate(
+    pattern = case_when(
+      mean_ai_exposure >= quantile(mean_ai_exposure, 0.75) &
+        mean_starting_salary <= quantile(mean_starting_salary, 0.25) ~
+        "High AI exposure, low salary",
+
+      mean_ai_exposure <= quantile(mean_ai_exposure, 0.25) &
+        mean_starting_salary >= quantile(mean_starting_salary, 0.75) ~
+        "Low AI exposure, high salary",
+
+      TRUE ~ "Other fields"
+    )
+  )
+
+ggplot(
+  broad_field_summary,
+  aes(
+    x = mean_ai_exposure,
+    y = mean_starting_salary
+  )
+) +
+# Marking colors by the created patterns
+  geom_point(
+    aes(colour = pattern),
+    size = 1,
+    alpha = 0.85
+  ) +
+
+  # Display the name of the field
+  geom_text_repel(
+    aes(label = broad_field_short),
+    size = 2,
+    max.overlaps = Inf,
+    box.padding = 0.6,
+    point.padding = 0.4,
+    min.segment.length = 0
+  ) +
+
+  scale_colour_manual(
+    values = c(
+      "High AI exposure, low salary" = "red",
+      "Low AI exposure, high salary" = "lightgreen",
+      "Other fields" = "grey70"
+    )
+  ) +
+
+  scale_y_continuous(
+    labels = scales::label_dollar()
+  ) +
+
+  labs(
+    title = "Average AI exposure and starting salary by broader field",
+    x = "Mean AI occupational exposure",
+    y = "Mean starting salary",
+    colour = NULL
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank() 
+  )
+```
+To clear the previous plot, I would also like to see the ones that are at the end of the scale in one way or the other.
+```{r}
+ggplot(
+  broad_field_summary,
+  aes(x = mean_ai_exposure, y = mean_starting_salary)
+) +
+  geom_point(aes(colour = pattern), size = 3, alpha = 0.85) +
+
+  geom_text_repel(
+    data = broad_field_summary %>%
+      filter(pattern != "Other fields"),
+    aes(label = broad_field_short),
+    size = 4,
+    max.overlaps = Inf,
+    box.padding = 0.6,
+    point.padding = 0.4,
+    min.segment.length = 0
+  ) +
+
+  scale_colour_manual(
+    values = c(
+      "High AI exposure, low salary" = "red",
+      "Low AI exposure, high salary" = "lightgreen",
+      "Other fields" = "grey75"
+    )
+  ) +
+
+  scale_y_continuous(labels = scales::label_dollar()) +
+
+  labs(
+    title = "Average AI exposure and starting salary by broad field",
+    x = "Mean AI occupational exposure",
+    y = "Mean starting salary (USD)",
+    colour = NULL
+  ) +
+
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(size = 15),
+    axis.title = element_text(size = 12)
+  )
+```
+
+
+
+# Statistical analysis
+
+We will conduct several regression models to predict salary and salary growth. 
+
+
+```{r}
+
+salary_data <- ai_salary_majors %>%
+  mutate(
+    log_salary = log(median_starting_salary),
+    broad_field_short = factor(broad_field_short)
+  )
+```
+
+```{r}
+model_simple <-lm(
+  log_salary ~ broad_field_short,
+  data = salary_data
+)
+summary(model_simple)
+```
+
+```{r, fig.width=14, fig.height=12, out.width="100%"}
+
+# Assumption check
+check_model(model_simple)
+```
+ No major transformation needed
+
+```{r}
+model_complex <- lm(
+  log_salary ~ broad_field_short +
+    n_occupations + n_graduates,
+  data = salary_data
+)
+
+summary(model_complex)
+
+```
+```{r, fig.width=14, fig.height=12, out.width="100%"}
+# Assumption check
+check_model(model_complex)
+```
+ No major transformation needed
+```{r}
+model_ai_complex <- lm(
+  log_salary ~ broad_field_short +
+    n_occupations + n_graduates +  
+    ai_exposure,
+  data = salary_data
+)
+
+summary(model_ai_complex)
+
+```
+```{r, fig.width=14, fig.height=12, out.width="100%"}
+# Assumption check
+check_model(model_ai_complex)
+```
+
+
+```{r}
+
+# Comparisons
+anova(model_simple, model_complex)
+
+anova(model_complex, model_ai_complex)
+
+
+anova(model_simple, model_ai_complex)
+```
+
+```{r}
+salary_data <- salary_data %>%
+  mutate(
+    salary_growth = median_salary_4yr - median_starting_salary,
+    salary_growth_percent =
+      (median_salary_4yr - median_starting_salary) /
+      median_starting_salary * 100
+  )
+
+
+```
+
+```{r}
+model_growth <- lm(
+  salary_growth_percent ~ ai_exposure + broad_field_short,
+  data = salary_data
+)
+
+summary(model_growth)
+```
+```{r, fig.width=14, fig.height=12, out.width="100%"}
+check_model(model_growth)
+```
+
+
+
+
+
+# Summary
+
+## Model comparison
+
+Three regression models were estimated to investigate the relationship between starting salary,broader educational fields, number of graduates, number of possible occupations and AI exposure. 
+
+### Simple model
+
+The first model included only broader educational field as an explanatory variable of salary. The model achieved an adjusted R-squared of 0.6105, indicating that approximately 61.05% of the variation in log-transformed salaries was explained by differences between educational fields.
+The overall model was statistically significant, with an F-statistic of F(36, 240) = 13.02 and p < 0.001. This suggests that educational field is an important predictor of salary differences.
+
+### Complex model
+The second model extended the simple model by including two additional variables: number of occpuations and the number of graduates. 
+The adjusted R-squared increased slightly from 0.6105 to 0.6152, indicating a modest improvement in explanatory power. The overall model remained statistically significant, with F(38, 238) = 12.61 and p<0.01.
+
+Among the additional variables, the number of graduates was statistically significant (p = 0.0453), whereas the number of occupations was not (p = 0.72). This suggests that the number of graduates provides some additional explanatory information about salary differences, while the number of occupations does not show a significant independent association with salaries.
+
+### AI complex model
+
+The third model also contained AI exposure as an additional explanatory variable. 
+The adjusted R-squared increased from 0.6152 to 0.6196, representing a further but relatively small improvement in explanatory power. The model achieved an overall F-statistic of F(39, 237) = 12.53, with p < 0.001.
+
+However, AI exposure was not statistically significant  (p = 0.054).
+
+## Model Comparisons
+
+Comparing the three models, the adjusted R-squared increased gradually from 0.6105 in the simple model to 0.6152 in the complex model and finally to 0.6196 in the AI complex model.
+Although each additional set of explanatory variables improved the model's adjusted R-squared, the overall improvements were relatively small.
+
+Furthermore, AI exposure did not reach statistical significance.
+This suggests that AI exposure does not provide strong evidence of an additional independent relationship with salary levels after controlling for educational fields and other labour market characteristics.
+
+However, when comparing the three models, when all three additional variables were included in the model, the inclusion statistically improved the model's explanatory power.
+
+
+## Salary growth and AI
+
+An additional model examined the relationship betwen AI exposure, broader educational fields and percentage of salary growth over the first four years after graduation. The overall model was significant, and 36.38% of the variation in salary growth was explained by the included variables, but AI exposure wasn't a statistically signficant predictor (β = -4.4336, p = 0.3).This suggests that salary growth varies considerably across educational fields, while no significant independent relationship between AI exposure and salary growth was identified.
+
+
+# Conclusion
+
+The results indicate that educational field is an important predictor of salary differences. Although adding labour market variables and AI exposure slightly improved the model's explanatory power, AI exposure was not statistically significant in predicting either salary levels or salary growth.
+
+One of the figures nevertheless reveal interesting patterns: (mostly) Social Sciences show relatively high AI exposure and lower salaries, while Construction Trades, Mechanic and Repair Technologies, Transportation, and Engineering Technologies combine relatively low AI exposure with higher starting salaries.
+
+Overall, educational field appears to be more strongly associated with salary outcomes than AI exposure in this analysis.
